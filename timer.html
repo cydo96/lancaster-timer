@@ -1,0 +1,343 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>Archery Shot Clock</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<style>
+  :root{
+    --bg:#0f1724; --panel:#0b1220; --text:#e6eef8;
+    --green:#1fb57a; --amber:#f59e0b; --red:#ef4444; --muted:#9bb0c8;
+    --glass: rgba(255,255,255,0.03);
+  }
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Arial;background:#071323;color:var(--text)}
+  .wrap{max-width:1200px;margin:18px auto;padding:18px;display:grid;grid-template-columns:1fr 350px;gap:18px}
+  .panel{background:var(--panel);border-radius:10px;padding:14px;box-shadow:0 6px 30px rgba(3,6,23,0.6)}
+  .clockArea{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px;border-radius:8px;background:var(--glass)}
+  #time{font-size:8rem;font-weight:700;line-height:1;color:var(--green);transition:color .12s}
+  .small{font-size:13px;color:var(--muted)}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .btn{background:#0b2a3a;border:0;padding:8px 12px;border-radius:8px;color:var(--text);cursor:pointer}
+  .btn.alt{background:#0e1b2a}
+  .badge{background:rgba(255,255,255,0.08);padding:6px 10px;border-radius:8px;font-weight:600}
+  .formatList{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto}
+  .formatItem{padding:10px;border-radius:8px;background:rgba(255,255,255,0.03);cursor:pointer}
+  .formatItem.active{outline:2px solid rgba(255,255,255,0.1)}
+  table{width:100%;border-collapse:collapse;margin-top:10px}
+  th,td{padding:6px;border-bottom:1px solid rgba(255,255,255,0.05);text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- LEFT MAIN PANEL -->
+<div class="panel">
+  <div class="clockArea">
+
+    <div class="badge" id="formatName">Loading...</div>
+    <div class="small" id="formatDesc"></div>
+
+    <div id="time">02:00</div>
+
+    <div style="display:flex;gap:20px;margin-top:8px">
+      <div>
+        <div class="small">End</div>
+        <div id="endCounter" style="font-size:36px;font-weight:700">1/12</div>
+      </div>
+      <div>
+        <div class="small">Line</div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <button class="btn" id="lineAB">A/B</button>
+          <button class="btn" id="lineCD">C/D</button>
+          <div class="badge" id="whichLine">A</div>
+        </div>
+      </div>
+      <div>
+        <div class="small">Arrows</div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <button class="btn" id="decArrow">-</button>
+          <div class="badge" id="arrowsLeft">3</div>
+          <button class="btn" id="incArrow">+</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="btn" id="startPause">Start</button>
+      <button class="btn alt" id="pause">Pause</button>
+      <button class="btn alt" id="reset">Reset</button>
+      <button class="btn" id="nextEnd">Next End</button>
+      <button class="btn" id="nextLine">Next Line</button>
+      <button class="btn alt" id="autoLine">Auto Line: OFF</button>
+    </div>
+
+  </div>
+
+  <hr style="margin:20px 0;border:0;border-bottom:1px solid rgba(255,255,255,0.1)">
+
+  <!-- SCORE TABLE -->
+  <div>
+    <h3 style="margin:0 0 6px">Scores</h3>
+    <table id="scoreTable">
+      <thead>
+        <tr><th>End</th><th>Score</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <button class="btn" id="exportCSV">Export CSV</button>
+  </div>
+
+</div>
+
+<!-- RIGHT FORMAT PANEL -->
+<div class="panel">
+  <h3>Formats</h3>
+  <div id="formatList" class="formatList"></div>
+</div>
+
+</div>
+
+<script>
+/* ===========================
+   PRESETS
+=========================== */
+const PRESETS = {
+  "Lancaster - Individual": {seconds:120, arrows:3, ends:1, desc:"120s • 3 arrows"},
+  "Lancaster - Team": {seconds:120, arrows:6, ends:12, desc:"120s • 6 arrows"},
+  "NFAA Indoor": {seconds:120, arrows:5, ends:12, desc:"120s • 5 arrows"},
+  "Practice - 60s / 3 arrows": {seconds:60, arrows:3, ends:10, desc:"60s • 3 arrows"},
+};
+
+/* ===========================
+   STATE
+=========================== */
+let state = {
+  preset: Object.keys(PRESETS)[0],
+  secondsLeft: 120,
+  totalSeconds: 120,
+  arrowsLeft: 3,
+  totalEnds: 12,
+  currentEnd: 1,
+  running: false,
+  autoLine: false,
+  whichLine: "A",
+  lineMode: "AB",
+  scores: [],
+  interval: null
+};
+
+/* ===========================
+   UI ELEMENTS
+=========================== */
+const timeEl = document.getElementById("time");
+const formatNameEl = document.getElementById("formatName");
+const formatDescEl = document.getElementById("formatDesc");
+const arrowsLeftEl = document.getElementById("arrowsLeft");
+const endCounterEl = document.getElementById("endCounter");
+const whichLineEl = document.getElementById("whichLine");
+const formatListEl = document.getElementById("formatList");
+const scoreTable = document.querySelector("#scoreTable tbody");
+
+/* ===========================
+   FUNCTIONS
+=========================== */
+function mmss(sec){
+  const m=Math.floor(sec/60), s=sec%60;
+  return String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");
+}
+
+function colorAdjust(){
+  if(state.secondsLeft<=10) timeEl.style.color="var(--red)";
+  else if(state.secondsLeft<=30) timeEl.style.color="var(--amber)";
+  else timeEl.style.color="var(--green)";
+}
+
+function updateUI(){
+  timeEl.textContent = mmss(state.secondsLeft);
+  arrowsLeftEl.textContent = state.arrowsLeft;
+  whichLineEl.textContent = state.whichLine;
+  endCounterEl.textContent = `${state.currentEnd}/${state.totalEnds}`;
+  formatNameEl.textContent = state.preset;
+  formatDescEl.textContent = PRESETS[state.preset].desc;
+  colorAdjust();
+
+  [...document.querySelectorAll(".formatItem")].forEach(x=>{
+    x.classList.toggle("active", x.dataset.key===state.preset);
+  });
+}
+
+/* TIMER */
+function tick(){
+  if(!state.running) return;
+  state.secondsLeft--;
+  if(state.secondsLeft<=0){
+    state.secondsLeft=0;
+    state.running=false;
+    clearInterval(state.interval);
+    state.interval=null;
+    beep();  // ONLY FINAL BEEP
+  }
+  updateUI();
+}
+
+/* BEEP (FINAL ONLY) */
+function beep(){
+  const ctx = new AudioContext();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.connect(gain).connect(ctx.destination);
+  osc.frequency.value=600;
+  gain.gain.value=0.15;
+  osc.start();
+  osc.stop(ctx.currentTime+0.2);
+}
+
+/* LOAD PRESET */
+function loadPreset(key){
+  const p = PRESETS[key];
+  state.preset = key;
+  state.totalSeconds = p.seconds;
+  state.secondsLeft = p.seconds;
+  state.arrowsLeft = p.arrows;
+  state.totalEnds = p.ends;
+  state.currentEnd = 1;
+  state.running = false;
+  state.whichLine = "A";
+  state.scores = [];
+  scoreTable.innerHTML = "";
+  clearInterval(state.interval);
+  updateUI();
+}
+
+/* SCORE TABLE */
+function addScoreRow(){
+  const row = document.createElement("tr");
+  row.innerHTML = `<td>${state.currentEnd}</td><td contenteditable="true"></td>`;
+  scoreTable.appendChild(row);
+}
+
+/* EXPORT CSV */
+function exportCSV(){
+  let csv="End,Score\n";
+  [...scoreTable.querySelectorAll("tr")].forEach(r=>{
+    const e=r.children[0].innerText.trim();
+    const s=r.children[1].innerText.trim();
+    csv += `${e},${s}\n`;
+  });
+  const blob = new Blob([csv], {type:"text/csv"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="scores.csv";
+  a.click();
+}
+
+/* FORMATS LIST */
+function renderFormats(){
+  formatListEl.innerHTML="";
+  Object.keys(PRESETS).forEach(k=>{
+    const div=document.createElement("div");
+    div.className="formatItem";
+    div.dataset.key=k;
+    div.innerHTML=`<div><strong>${k}</strong><br><span class="small">${PRESETS[k].desc}</span></div>`;
+    div.onclick=()=>loadPreset(k);
+    formatListEl.appendChild(div);
+  });
+}
+
+/* ===========================
+   EVENT LISTENERS
+=========================== */
+document.getElementById("startPause").onclick=()=>{
+  if(!state.running){
+    state.running=true;
+    state.interval=setInterval(tick,1000);
+  } else {
+    state.running=false;
+    clearInterval(state.interval);
+    state.interval=null;
+  }
+  updateUI();
+};
+
+document.getElementById("pause").onclick=()=>{
+  state.running=false;
+  clearInterval(state.interval);
+  state.interval=null;
+  updateUI();
+};
+
+document.getElementById("reset").onclick=()=>{
+  state.running=false;
+  clearInterval(state.interval);
+  state.interval=null;
+  state.secondsLeft=state.totalSeconds;
+  state.arrowsLeft=PRESETS[state.preset].arrows;
+  updateUI();
+};
+
+document.getElementById("nextEnd").onclick=()=>{
+  // record score row for this end
+  addScoreRow();
+
+  // Auto line switching
+  if(state.autoLine){
+    if(state.lineMode==="AB"){
+      state.whichLine = (state.whichLine==="A" ? "B" : "A");
+    } else {
+      state.whichLine = (state.whichLine==="C" ? "D" : "C");
+    }
+  }
+
+  if(state.currentEnd < state.totalEnds) state.currentEnd++;
+  state.secondsLeft=state.totalSeconds;
+  state.arrowsLeft=PRESETS[state.preset].arrows;
+  state.running=false;
+  clearInterval(state.interval);
+  state.interval=null;
+  updateUI();
+};
+
+document.getElementById("nextLine").onclick=()=>{
+  if(state.lineMode==="AB"){
+    state.whichLine = (state.whichLine==="A" ? "B" : "A");
+  } else {
+    state.whichLine = (state.whichLine==="C" ? "D" : "C");
+  }
+  updateUI();
+};
+
+document.getElementById("lineAB").onclick=()=>{
+  state.lineMode="AB";
+  state.whichLine="A";
+  updateUI();
+};
+document.getElementById("lineCD").onclick=()=>{
+  state.lineMode="CD";
+  state.whichLine="C";
+  updateUI();
+};
+
+document.getElementById("autoLine").onclick=()=>{
+  state.autoLine = !state.autoLine;
+  document.getElementById("autoLine").textContent = "Auto Line: " + (state.autoLine ? "ON" : "OFF");
+};
+
+document.getElementById("decArrow").onclick=()=>{
+  state.arrowsLeft=Math.max(0,state.arrowsLeft-1);
+  updateUI();
+};
+document.getElementById("incArrow").onclick=()=>{
+  state.arrowsLeft++;
+  updateUI();
+};
+
+document.getElementById("exportCSV").onclick=exportCSV;
+
+/* INIT */
+renderFormats();
+loadPreset(state.preset);
+updateUI();
+</script>
+
+</body>
+</html>
